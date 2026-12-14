@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Teleprompter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#14171c; --panel:#1d2229; --line:#2b323c;
+  --text:#f3f0e8; --done:#59636f; --hl:#f6d860; --hl-ink:#14171c; --muted:#97a1ad;
+  --fs:56px; --bw:190px; --side:var(--bw);
+  font-family:"Lexend",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text)}
+button,select,textarea{font:inherit;color:inherit}
+button:focus-visible,select:focus-visible,textarea:focus-visible,.w:focus-visible{outline:2px solid var(--hl);outline-offset:2px}
+.hidden{display:none!important}
+
+/* Editor */
+#editor{height:100%;display:flex;flex-direction:column;gap:16px;padding:28px min(6vw,64px);max-width:980px;margin:0 auto}
+#editor h1{margin:0;font-size:28px;font-weight:600}
+#editor p{margin:0;color:var(--muted);font-size:15px;line-height:1.5}
+#script{flex:1;min-height:200px;resize:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 20px;font-size:18px;line-height:1.6}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.btn{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 14px;cursor:pointer}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:600;padding:11px 22px}
+.btn[aria-pressed="true"]{border-color:var(--hl);color:var(--hl)}
+#warn{color:#ff9d8a}
+
+/* Prompter */
+#prompter{position:fixed;inset:0}
+#view{position:absolute;inset:0 var(--side) 0 0;transition:right .25s;overflow-y:auto;scrollbar-width:none}
+#view::-webkit-scrollbar{display:none}
+#stage{position:relative;width:min(calc(100vw - var(--side) - 40px),22em);margin:0 auto;font-size:var(--fs);line-height:1.5;padding:16vh 0 84vh;font-weight:400}
+#stage.mirror{transform:scaleX(-1)}
+#stage p{margin:0 0 .55em}
+#stage p.gap{height:.6em}
+.w{color:var(--text);padding:0 .08em;border-radius:.14em;cursor:pointer;transition:color .2s,background-color .15s}
+.w.done{color:var(--done)}
+.w.now{background:var(--hl);color:var(--hl-ink)}
+#marker{position:fixed;left:0;right:var(--side);top:16vh;height:0;border-top:1px dashed rgba(246,216,96,.22);pointer-events:none}
+#bar{position:fixed;top:0;right:0;bottom:0;width:var(--bw);transition:transform .25s,visibility 0s;display:flex;flex-direction:column;gap:8px;padding:14px 12px;background:var(--panel);border-left:1px solid var(--line);z-index:2;overflow-y:auto}
+#bar .btn{width:100%;text-align:center}
+#bar .pair{display:flex;gap:8px}
+#bar .status{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#bar input[type=range]{width:100%}
+#bar .spacer{flex:1}
+#dot{width:10px;height:10px;border-radius:50%;background:var(--done)}
+#dot.on{background:#ff5d5d}
+#state{font-size:14px;color:var(--muted)}
+#conf{font-size:13px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);color:var(--muted)}
+#conf[data-l=good]{color:#7ddc9a;border-color:#2f5d44}
+#conf[data-l=warn]{color:#f6d860;border-color:#6b5d25}
+#conf[data-l=bad]{color:#ff9d8a;border-color:#6b3a33}
+#wpm{width:110px;accent-color:var(--hl)}
+#wpmv{font-size:13px;color:var(--muted);min-width:62px}
+#heard{position:fixed;left:0;right:var(--side);bottom:0;padding:12px 18px;text-align:center;font-size:15px;color:var(--muted);background:linear-gradient(transparent,var(--bg) 70%);min-height:44px;pointer-events:none}
+#prompter.collapsed{--side:0px}
+#prompter.collapsed #bar{transform:translateX(100%);visibility:hidden;transition:transform .25s,visibility 0s .25s}
+#toggle{position:fixed;top:12px;right:calc(var(--side) + 12px);width:40px;height:40px;padding:0;display:grid;place-items:center;z-index:3;background:rgba(29,34,41,.85);transition:right .25s}
+#toggle svg{display:block}
+.chev{transform-box:fill-box;transform-origin:center;transition:transform .25s}
+#prompter.collapsed .chev{transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){.w,#bar,#view,#toggle,.chev{transition:none!important}}
+@media (max-width:700px){:root{--bw:150px}}
+</style>
+</head>
+<body>
+
+<section id="editor">
+  <h1>Voice teleprompter</h1>
+  <p>Paste your script, press start, and read aloud. The highlight follows your voice and the text scrolls to keep your place. Works in Google Chrome with a microphone.</p>
+  <textarea id="script" spellcheck="false" aria-label="Script"></textarea>
+  <div class="row">
+    <select id="lang" aria-label="Speech language">
+      <option value="en-US">English (US)</option>
+      <option value="en-GB">English (UK)</option>
+      <option value="de-DE">Deutsch</option>
+      <option value="fr-FR">Français</option>
+      <option value="es-ES">Español</option>
+      <option value="it-IT">Italiano</option>
+      <option value="pt-BR">Português (Brasil)</option>
+      <option value="nl-NL">Nederlands</option>
+    </select>
+    <button class="btn primary" id="start">Start prompter</button>
+    <span id="warn"></span>
+  </div>
+</section>
+
+<section id="prompter" class="hidden">
+  <div id="view"><div id="stage"></div></div>
+  <div id="marker"></div>
+  <button class="btn" id="toggle" aria-label="Hide controls" aria-expanded="true" title="Show or hide controls (H)">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="16" rx="2.5"/>
+      <path d="M14.5 4v16"/>
+      <path class="chev" d="M17 9.5l2 2.5-2 2.5"/>
+    </svg>
+  </button>
+  <div id="bar">
+    <button class="btn" id="edit">Edit script</button>
+    <button class="btn" id="restart">Restart</button>
+    <div class="pair"><button class="btn" id="smaller" aria-label="Smaller text">A−</button>
+    <button class="btn" id="bigger" aria-label="Larger text">A+</button></div>
+    <button class="btn" id="mirror" aria-pressed="false">Mirror</button>
+    <button class="btn" id="pace" aria-pressed="false" title="Auto-scroll at a steady pace (P)">Pace</button>
+    <input type="range" id="wpm" class="hidden" min="60" max="240" step="10" value="130" aria-label="Pace in words per minute">
+    <span id="wpmv" class="hidden">130 wpm</span>
+    <span class="spacer"></span>
+    <div class="status"><span id="dot"></span><span id="state">Mic off</span><span id="conf" data-l="off" class="hidden"></span></div>
+    <button class="btn" id="mic" aria-pressed="false">Mic</button>
+  </div>
+  <div id="heard" aria-live="off"></div>
+</section>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const DEFAULT = `Welcome, everyone, and thank you for joining today.
+
+I’m going to walk you through three quick ideas. First, how we got here. Second, what we learned along the way. And third, where we go next.
+
+Take your time with each sentence. If you skip a few words, the prompter will catch up with you. If you lose your place, click any word to jump straight to it.
+
+Thanks for listening, and let’s get started.`;
+
+  const ta = $('#script'), stage = $('#stage'), view = $('#view');
+  let words = [], sig = [], pos = 0, matched = 0, rec = null, wantMic = false, fs = 56;
+  let lastMove = 0, lastHeard = 0, pace = false, wpm = 130, acc = 0;
+  try { ta.value = localStorage.getItem('tp-script') || DEFAULT; const l = localStorage.getItem('tp-lang'); if (l) $('#lang').value = l; } catch { ta.value = DEFAULT; }
+  if (!localStorage.getItem?.('tp-lang')) { const nav = navigator.language || 'en-US'; const o = [...$('#lang').options].find(o => o.value === nav) || [...$('#lang').options].find(o => o.value.startsWith(nav.slice(0,2))); if (o) $('#lang').value = o.value; }
+  if (!SR) $('#warn').textContent = 'Speech recognition isn’t available here. Open this file in Google Chrome.';
+
+  const NUM = {zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+  const norm = s => { const n = s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); return Object.hasOwn(NUM, n) ? String(NUM[n]) : n; };
+  const lev = (a, b) => {
+    const m = a.length, n = b.length, d = Array.from({length: m + 1}, (_, i) => [i]);
+    for (let j = 1; j <= n; j++) d[0][j] = j;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+      d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+    return d[m][n];
+  };
+  const similar = (a, b) => {
+    if (a === b) return true;
+    if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+    return lev(a, b) <= 1 || (a.length >= 5 && (a.startsWith(b) || b.startsWith(a)));
+  };
+
+  function build() {
+    stage.textContent = ''; words = [];
+    ta.value.split('\n').forEach(line => {
+      const p = document.createElement('p');
+      const toks = line.split(/\s+/).filter(Boolean);
+      if (!toks.length) { p.className = 'gap'; stage.appendChild(p); return; }
+      toks.forEach((t, k) => {
+        const el = document.createElement('span');
+        el.className = 'w'; el.textContent = t; el.tabIndex = -1;
+        const idx = words.length;
+        el.addEventListener('click', () => { setPos(idx); matched = Infinity; resyncSoon(); });
+        words.push({ el, n: norm(t) });
+        p.appendChild(el);
+        if (k < toks.length - 1) p.appendChild(document.createTextNode(' '));
+      });
+      stage.appendChild(p);
+    });
+  }
+
+  // After a manual jump, ignore words heard so far in the current session
+  let heardLen = 0;
+  function resyncSoon() { matched = heardLen; }
+
+  function setPos(n) {
+    pos = Math.max(0, Math.min(n, words.length));
+    while (pos < words.length && !words[pos].n) pos++;
+    words.forEach((w, i) => {
+      w.el.classList.toggle('done', i < pos);
+      w.el.classList.toggle('now', i === pos);
+    });
+    if (pos >= words.length) setState(wantMic ? 'Finished' : 'Mic off');
+  }
+
+  // Score a candidate script position by how many of the 3 previous spoken words agree with the words before it
+  function ctxScore(W, i, k) {
+    let sc = 0, j = k - 1;
+    for (let m = 1; m <= 3; m++) {
+      while (j >= 0 && !words[j].n) j--;
+      if (j < 0 || i - m < 0) break;
+      if (W[i - m] && similar(words[j].n, W[i - m])) sc++;
+      j--;
+    }
+    return sc;
+  }
+
+  // After a long miss streak, look for the last 3 spoken words anywhere in the script
+  function relocate(W) {
+    const n = W.length;
+    if (performance.now() - lastMove < 2500 || n - matched < 3) return;
+    const a = W[n - 3], b = W[n - 2], c = W[n - 1];
+    if (!a || !b || !c || a.length + b.length + c.length < 9) return;
+    let best = -1, bd = Infinity;
+    for (let k = 2; k < sig.length; k++) {
+      if (similar(sig[k-2].n, a) && similar(sig[k-1].n, b) && similar(sig[k].n, c)) {
+        const d = Math.abs(sig[k].i - pos);
+        if (d < bd) { bd = d; best = k; }
+      }
+    }
+    if (best >= 0) { matched = n; lastMove = performance.now(); setPos(sig[best].i + 1); }
+  }
+
+  function feed(W) {
+    heardLen = W.length;
+    if (matched === Infinity) matched = W.length;
+    let moved = false;
+    for (let i = matched; i < W.length; i++) {
+      const w = W[i]; if (!w) continue;
+      const look = w.length <= 2 ? 2 : 10;
+      let best = -1, bs = -Infinity, seen = 0;
+      for (let k = pos; k < words.length && seen < look; k++) {
+        if (!words[k].n) continue;
+        seen++;
+        if (!similar(words[k].n, w)) continue;
+        const sc = ctxScore(W, i, k) * 2 - (seen - 1) * 0.5;
+        if (sc > bs) { bs = sc; best = k; }
+      }
+      if (best >= 0) { pos = best + 1; matched = i + 1; moved = true; }
+    }
+    if (moved) { lastMove = performance.now(); setPos(pos); }
+    else relocate(W);
+  }
+
+  // Smooth scroll: keep the current word on the marker line
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let prevT = performance.now();
+  (function tick(t) {
+    const dt = Math.min(100, t - prevT); prevT = t;
+    const live = !$('#prompter').classList.contains('hidden') && words.length;
+    if (live && pace && pos < words.length) { acc += dt * wpm / 60000; if (acc >= 1) { acc -= 1; setPos(pos + 1); } }
+    if (live) {
+      const w = words[Math.min(pos, words.length - 1)];
+      const target = w.el.offsetTop + w.el.offsetHeight / 2 - view.clientHeight * 0.16;
+      const d = target - view.scrollTop;
+      if (Math.abs(d) > 0.5) view.scrollTop += calm ? d : d * 0.12;
+    }
+    requestAnimationFrame(tick);
+  })(performance.now());
+
+  function setState(t) { $('#state').textContent = t; }
+  function ui() {
+    $('#mic').setAttribute('aria-pressed', wantMic);
+    $('#dot').classList.toggle('on', wantMic);
+    if (!wantMic) setState('Mic off');
+  }
+
+  function startRec() {
+    if (!SR) { setState('Use Google Chrome'); return; }
+    rec = new SR();
+    rec.continuous = true; rec.interimResults = true; rec.lang = $('#lang').value;
+    rec.onstart = () => { matched = 0; heardLen = 0; lastMove = performance.now(); setState('Listening'); };
+    rec.onresult = e => {
+      let t = '';
+      for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript + ' ';
+      t = t.trim(); lastHeard = performance.now();
+      $('#heard').textContent = t.split(/\s+/).slice(-9).join(' ');
+      feed(t.split(/\s+/).map(norm));
+    };
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        wantMic = false; ui(); setState('Microphone blocked. Allow access in the address bar.');
+      }
+    };
+    rec.onend = () => { if (wantMic) setTimeout(begin, 150); else ui(); };
+    wantMic = true; ui();
+    begin();
+  }
+
+  // Ask for the mic once and keep the stream open. Recognition then reuses that audio track
+  // (Chrome 141+), so the automatic restarts don't trigger a new permission prompt on file:// pages.
+  let stream = null;
+  async function begin() {
+    try {
+      if (!stream && navigator.mediaDevices) stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch { wantMic = false; ui(); setState('Microphone blocked. Allow access in the address bar.'); return; }
+    if (!wantMic) return;
+    const track = stream && stream.getAudioTracks()[0];
+    try { track ? rec.start(track) : rec.start(); }
+    catch { try { rec.start(); } catch {} }
+  }
+  function stopRec() {
+    wantMic = false; ui();
+    try { rec && rec.abort(); } catch {}
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  }
+
+  function openPrompter() {
+    if (!ta.value.trim()) return;
+    try { localStorage.setItem('tp-script', ta.value); localStorage.setItem('tp-lang', $('#lang').value); } catch {}
+    build(); sig = words.map((w, i) => ({ n: w.n, i })).filter(x => x.n); lastMove = performance.now(); view.scrollTop = 0; setPos(0); $('#heard').textContent = '';
+    $('#editor').classList.add('hidden'); $('#prompter').classList.remove('hidden');
+    startRec();
+  }
+  function openEditor() {
+    stopRec(); $('#prompter').classList.add('hidden'); $('#editor').classList.remove('hidden'); ta.focus();
+  }
+  const size = d => { fs = Math.max(24, Math.min(140, fs + d)); document.documentElement.style.setProperty('--fs', fs + 'px'); };
+
+  $('#start').onclick = openPrompter;
+  $('#edit').onclick = openEditor;
+  $('#restart').onclick = () => { setPos(0); matched = Infinity; resyncSoon(); view.scrollTop = 0; };
+  $('#smaller').onclick = () => size(-4);
+  $('#bigger').onclick = () => size(4);
+  $('#mirror').onclick = e => { const on = stage.classList.toggle('mirror'); e.currentTarget.setAttribute('aria-pressed', on); };
+  $('#mic').onclick = () => wantMic ? stopRec() : startRec();
+  const setPace = on => {
+    pace = on; acc = 0;
+    $('#pace').setAttribute('aria-pressed', on);
+    $('#wpm').classList.toggle('hidden', !on); $('#wpmv').classList.toggle('hidden', !on);
+  };
+  $('#pace').onclick = () => setPace(!pace);
+
+  const setSide = hide => {
+    $('#prompter').classList.toggle('collapsed', hide);
+    const b = $('#toggle');
+    b.setAttribute('aria-expanded', !hide);
+    b.setAttribute('aria-label', hide ? 'Show controls' : 'Hide controls');
+    try { localStorage.setItem('tp-side', hide ? '1' : '0'); } catch {}
+  };
+  $('#toggle').onclick = () => setSide(!$('#prompter').classList.contains('collapsed'));
+  try { if (localStorage.getItem('tp-side') === '1') setSide(true); } catch {}
+  $('#wpm').oninput = e => { wpm = +e.target.value; $('#wpmv').textContent = wpm + ' wpm'; };
+
+  // Tracking confidence pill
+  setInterval(() => {
+    const el = $('#conf'), show = wantMic && !!SR;
+    el.classList.toggle('hidden', !show);
+    if (!show) return;
+    const now = performance.now(), speaking = now - lastHeard < 2500, since = now - lastMove;
+    let l = 'off', t = 'Listening';
+    if (speaking) {
+      if (since < 2500) { l = 'good'; t = 'Tracking'; }
+      else if (since < 6000) { l = 'warn'; t = 'Searching'; }
+      else { l = 'bad'; t = 'Lost. Click a word'; }
+    }
+    el.dataset.l = l; el.textContent = t;
+  }, 400);
+
+  addEventListener('keydown', e => {
+    if ($('#prompter').classList.contains('hidden')) return;
+    if (e.key === 'Escape') openEditor();
+    else if (e.key === 'ArrowRight') { setPos(pos + 1); matched = heardLen; }
+    else if (e.key === 'ArrowLeft') { setPos(pos - 1); matched = heardLen; }
+    else if (e.key === 'p' || e.key === 'P') setPace(!pace);
+    else if (e.key === 'h' || e.key === 'H') $('#toggle').click();
+    else if (e.key === ' ') { e.preventDefault(); wantMic ? stopRec() : startRec(); }
+  });
+})();
+</script>
+</body>
+</html>
