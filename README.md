@@ -147,5 +147,5 @@ Everything lives in `index.html`:
 ```
 
 ## License
+Released under the MIT License. You are free to use, copy, modify and share this project, including for commercial use.
 
-Add the license of your choice (for example MIT) in a `LICENSE` file.
